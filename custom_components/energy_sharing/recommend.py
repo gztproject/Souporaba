@@ -63,6 +63,8 @@ class ShareRecommendation:
     optimistic_coverage_pct: float | None
     production_curve_source: str
     fallback_used: bool = False
+    # How many of the daylight intervals rest on official Moj Elektro data.
+    official_intervals: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -82,6 +84,7 @@ class ShareRecommendation:
             "optimistic_coverage_pct": self.optimistic_coverage_pct,
             "production_curve_source": self.production_curve_source,
             "fallback_used": self.fallback_used,
+            "official_intervals": self.official_intervals,
         }
 
 
@@ -172,7 +175,7 @@ def seasonal_scale(
 
 
 def is_daylight(interval: ArchiveInterval) -> bool:
-    export = interval.provider_export_kwh
+    export = interval.best_provider_export_kwh
     return export is not None and export > 0
 
 
@@ -207,7 +210,7 @@ def simulate_share(
     covered = 0.0
     load_total = 0.0
     for interval in intervals:
-        export = interval.provider_export_kwh
+        export = interval.best_provider_export_kwh
         if export is None or export <= 0:
             continue
         scaled_export = export * scale
@@ -262,7 +265,7 @@ def energy_weighted_percentile(
     """Energy-weighted percentile of ideal share on scaled export."""
     samples: list[tuple[float, float]] = []
     for interval in intervals:
-        export = interval.provider_export_kwh
+        export = interval.best_provider_export_kwh
         if export is None or export <= 0:
             continue
         scaled_export = export * scale
@@ -395,4 +398,7 @@ def recommend_next_month_share(
         optimistic_coverage_pct=opt_coverage,
         production_curve_source=curve_source,
         fallback_used=fallback_used,
+        official_intervals=sum(
+            1 for interval in daylight if interval.official_shared_kwh is not None
+        ),
     )

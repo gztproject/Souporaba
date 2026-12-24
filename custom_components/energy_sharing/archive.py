@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import ARCHIVE_RETENTION_DAYS, ARCHIVE_STORAGE_KEY, ARCHIVE_STORAGE_VERSION
 from .models import IntervalResult
+from .official import OfficialState
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -77,9 +78,41 @@ class ArchiveInterval:
     mopped_wh: float | None = None
     loads: list[ArchiveLoadSnapshot] = field(default_factory=list)
     source: str = "settlement"
+    # Published later by Moj Elektro; the measured values above stay as they
+    # were so the two can be compared.
+    official_shared_kwh: float | None = None
+    # Registered share in force for the interval, to work back to the export.
+    official_share_pct: float | None = None
+
+    @property
+    def best_shared_kwh(self) -> float:
+        """Official shared energy where it is known, else the measured one."""
+        if self.official_shared_kwh is not None:
+            return self.official_shared_kwh
+        return self.shared_energy_kwh
+
+    @property
+    def best_provider_export_kwh(self) -> float | None:
+        """Giver's export: from the official allocation where possible."""
+        share = self.official_share_pct
+        if self.official_shared_kwh is not None and share is not None and share > 0:
+            return self.official_shared_kwh * 100.0 / share
+        return self.provider_export_kwh
+
+    @property
+    def best_used_shared_kwh(self) -> float:
+        if self.official_shared_kwh is None:
+            return self.used_shared_kwh
+        return min(self.official_shared_kwh, max(self.receiver_import_kwh, 0.0))
+
+    @property
+    def best_unused_shared_kwh(self) -> float:
+        if self.official_shared_kwh is None:
+            return self.unused_shared_kwh
+        return max(self.official_shared_kwh - max(self.receiver_import_kwh, 0.0), 0.0)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "interval_id": self.interval_id,
             "interval_start": self.interval_start.isoformat(),
             "interval_end": self.interval_end.isoformat(),
@@ -94,6 +127,12 @@ class ArchiveInterval:
             "loads": [load.to_dict() for load in self.loads],
             "source": self.source,
         }
+        # Only where known: most rows of a long archive have neither.
+        if self.official_shared_kwh is not None:
+            data["official_shared_kwh"] = self.official_shared_kwh
+        if self.official_share_pct is not None:
+            data["official_share_pct"] = self.official_share_pct
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ArchiveInterval | None:
@@ -127,6 +166,8 @@ class ArchiveInterval:
             mopped_wh=_optional_float(data.get("mopped_wh")),
             loads=loads,
             source=str(data.get("source") or "settlement"),
+            official_shared_kwh=_optional_float(data.get("official_shared_kwh")),
+            official_share_pct=_optional_float(data.get("official_share_pct")),
         )
 
 
@@ -194,6 +235,11 @@ def append_archive_interval(
     next_rows: list[ArchiveInterval] = []
     for existing in intervals:
         if existing.interval_id == row.interval_id:
+            if row.official_shared_kwh is None:
+                # Settling an interval again must not lose what Moj Elektro
+                # published for it.
+                row.official_shared_kwh = existing.official_shared_kwh
+                row.official_share_pct = existing.official_share_pct
             next_rows.append(row)
             replaced = True
         else:
@@ -231,12 +277,15 @@ class IntervalArchive:
             f"{ARCHIVE_STORAGE_KEY}.{entry_id}",
         )
         self.intervals: list[ArchiveInterval] = []
+        self.official = OfficialState()
 
     async def async_load(self) -> None:
         stored = await self._store.async_load()
         self.intervals = []
+        self.official = OfficialState()
         if not isinstance(stored, dict):
             return
+        self.official = OfficialState.from_dict(stored.get("official"))
         raw = stored.get("intervals")
         if not isinstance(raw, list):
             return
@@ -253,6 +302,7 @@ class IntervalArchive:
             {
                 "version": ARCHIVE_STORAGE_VERSION,
                 "intervals": [interval.to_dict() for interval in self.intervals],
+                "official": self.official.to_dict(),
             }
         )
 

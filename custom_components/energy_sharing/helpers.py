@@ -134,13 +134,49 @@ def floor_to_interval_boundary(moment: datetime, interval_minutes: int) -> datet
     return local_moment.replace(minute=minute, second=0, microsecond=0)
 
 
+def _shift_local(moment: datetime, delta: timedelta) -> datetime:
+    """Shift an aware local time by real elapsed time.
+
+    Adding a timedelta to a zone-aware datetime moves the wall clock, which is
+    an hour off across a daylight-saving change. Going through UTC keeps every
+    interval exactly ``delta`` long.
+    """
+    return dt_util.as_local(dt_util.as_utc(moment) + delta)
+
+
 def get_completed_interval(
     now: datetime, interval_minutes: int
 ) -> tuple[datetime, datetime]:
     """Return start and end of the latest completed interval in local time."""
     interval_end = floor_to_interval_boundary(now, interval_minutes)
-    interval_start = interval_end - timedelta(minutes=interval_minutes)
+    interval_start = _shift_local(interval_end, -timedelta(minutes=interval_minutes))
     return interval_start, interval_end
+
+
+def get_current_interval(
+    now: datetime, interval_minutes: int
+) -> tuple[datetime, datetime]:
+    """Return start and end of the interval that contains ``now``."""
+    interval_start = floor_to_interval_boundary(now, interval_minutes)
+    interval_end = _shift_local(interval_start, timedelta(minutes=interval_minutes))
+    return interval_start, interval_end
+
+
+def next_interval_boundary(now: datetime, interval_minutes: int) -> datetime:
+    """Return the next interval boundary after ``now`` as a UTC datetime.
+
+    Boundaries restart at every full hour, matching
+    ``floor_to_interval_boundary``; the arithmetic is done in UTC so that
+    midnight and daylight-saving changes need no special cases.
+    """
+    current_start = dt_util.as_utc(floor_to_interval_boundary(now, interval_minutes))
+    hour_start = dt_util.as_utc(
+        dt_util.as_local(now).replace(minute=0, second=0, microsecond=0)
+    )
+    return min(
+        current_start + timedelta(minutes=interval_minutes),
+        hour_start + timedelta(hours=1),
+    )
 
 
 def interval_id_from_boundaries(

@@ -47,6 +47,13 @@ CONF_ACTIVE_LOAD_CORRECTION_GAIN: Final = "active_load_correction_gain"
 CONF_ACTIVE_LOAD_MAX_CORRECTION_WH: Final = "active_load_max_correction_wh"
 CONF_ACTIVE_LOAD_PREDICTIVE_EARLY_STOP: Final = "active_load_predictive_early_stop"
 CONF_ACTIVE_LOAD_PREDICTIVE_MARGIN_WH: Final = "active_load_predictive_margin_wh"
+CONF_ACTIVE_LOAD_LIVE_TRACKING: Final = "active_load_live_tracking"
+CONF_MOJELEKTRO_TOKEN: Final = "mojelektro_token"
+CONF_MOJELEKTRO_SYNC_PERCENTAGE: Final = "mojelektro_sync_percentage"
+CONF_MOJELEKTRO_METERING_POINT: Final = "mojelektro_metering_point"
+CONF_ACTIVE_LOAD_LIVE_MAX_SILENCE_SECONDS: Final = (
+    "active_load_live_max_silence_seconds"
+)
 
 # Legacy keys (migration only)
 CONF_PROVIDER_EXPORT_SOURCE: Final = "provider_export_source"
@@ -122,6 +129,87 @@ DEFAULT_ACTIVE_LOAD_PREDICTIVE_EARLY_STOP: Final = True
 DEFAULT_ACTIVE_LOAD_PREDICTIVE_MARGIN_WH: Final = 2.0
 ACTIVE_LOAD_PREDICTION_HISTORY_SIZE: Final = 4
 ACTIVE_LOAD_PREDICTION_MIN_STEP_KWH: Final = 0.05
+
+# Live tracking follows the import and shared counters while the interval is
+# still running instead of fixing the target from the previous interval.
+DEFAULT_ACTIVE_LOAD_LIVE_TRACKING: Final = True
+DEFAULT_MOJELEKTRO_SYNC_PERCENTAGE: Final = True
+MOJELEKTRO_API_URL: Final = "https://api.informatika.si/mojelektro/v1"
+MOJELEKTRO_REQUEST_TIMEOUT_SECONDS: Final = 30
+# Local hours at which the registered applications are read again. Midnight is
+# among them because applications start and end on calendar days.
+MOJELEKTRO_REFRESH_HOURS: Final = (0, 6, 12, 18)
+MOJELEKTRO_RETRY_SECONDS: Final = 600
+MOJELEKTRO_STATE_NOT_CONFIGURED: Final = "not_configured"
+MOJELEKTRO_STATE_PENDING: Final = "pending"
+MOJELEKTRO_STATE_CONFIRMED: Final = "confirmed"
+MOJELEKTRO_STATE_NO_AGREEMENT: Final = "no_agreement"
+MOJELEKTRO_STATE_AMBIGUOUS: Final = "ambiguous"
+MOJELEKTRO_STATE_AUTH_FAILED: Final = "auth_failed"
+MOJELEKTRO_STATE_ERROR: Final = "error"
+MOJELEKTRO_STATES: Final = (
+    MOJELEKTRO_STATE_NOT_CONFIGURED,
+    MOJELEKTRO_STATE_PENDING,
+    MOJELEKTRO_STATE_CONFIRMED,
+    MOJELEKTRO_STATE_NO_AGREEMENT,
+    MOJELEKTRO_STATE_AMBIGUOUS,
+    MOJELEKTRO_STATE_AUTH_FAILED,
+    MOJELEKTRO_STATE_ERROR,
+)
+
+# Official 15-minute shared energy (register A- at the sharing metering point).
+MOJELEKTRO_SHARING_READING_TYPE: Final = "32.0.2.4.19.2.12.0.0.0.0.0.0.0.0.3.72.0"
+# One request covers this many days; a week is the range checked against the
+# real service.
+OFFICIAL_CHUNK_DAYS: Final = 7
+# A first import of a long history continues at the next check, not in one burst.
+OFFICIAL_MAX_REQUESTS_PER_RUN: Final = 16
+# A day is asked for again until it is complete and this old (late corrections).
+OFFICIAL_REVISION_DAYS: Final = 3
+# A day still incomplete after this long is no longer asked for.
+OFFICIAL_GIVE_UP_DAYS: Final = 45
+# The comparison with the live feed looks at this many recent days.
+OFFICIAL_COMPARE_DAYS: Final = 7
+OFFICIAL_COMPARE_MAX_AGE_DAYS: Final = 45
+OFFICIAL_DAY_DRIFT_RATIO: Final = 0.10
+OFFICIAL_WINDOW_DRIFT_RATIO: Final = 0.05
+OFFICIAL_DRIFT_MIN_KWH: Final = 0.1
+OFFICIAL_STATE_WAITING: Final = "waiting"
+OFFICIAL_STATE_OK: Final = "ok"
+OFFICIAL_STATE_DRIFT: Final = "drift"
+OFFICIAL_STATES: Final = (
+    OFFICIAL_STATE_WAITING,
+    OFFICIAL_STATE_OK,
+    OFFICIAL_STATE_DRIFT,
+)
+
+# A counter may stay quiet this long before it is treated as stopped, however
+# fast it normally reports.
+DEFAULT_ACTIVE_LOAD_LIVE_MAX_SILENCE_SECONDS: Final = 90
+# Readings kept per counter; long enough to see the rhythm of a slow feed.
+ACTIVE_LOAD_LIVE_HISTORY_SECONDS: Final = 2700
+# Trailing window used to estimate how fast energy is flowing right now.
+ACTIVE_LOAD_LIVE_RATE_WINDOW_SECONDS: Final = 300
+ACTIVE_LOAD_LIVE_MIN_RATE_SPAN_SECONDS: Final = 60
+# A counter that reports less often than this share of the interval cannot
+# steer loads inside it; the controller falls back to the settled prediction.
+# Half an interval still leaves, on average, three quarters of the interval
+# measured by the time the loads are started (a meter read over LoRaWAN every
+# six minutes sits just inside this for 15-minute intervals).
+ACTIVE_LOAD_LIVE_MAX_GAP_FRACTION: Final = 0.5
+# Whatever its rhythm, a reading older than this share of the interval is stale.
+ACTIVE_LOAD_LIVE_MAX_AGE_FRACTION: Final = 0.6
+# Start a load this many seconds before the moment it would just finish in time.
+ACTIVE_LOAD_LATE_START_LEAD_SECONDS: Final = 10
+# A running load is only paused when it could stay off at least this long.
+ACTIVE_LOAD_LATE_START_PAUSE_SLACK_SECONDS: Final = 60
+# After a boundary, keep running loads on this long (plus the processing
+# delay) while the settled target for the new interval is still on its way.
+ACTIVE_LOAD_HANDOVER_GRACE_SECONDS: Final = 15
+# A load that takes no power (thermostat satisfied) is left alone for a while
+# instead of being probed again every interval.
+ACTIVE_LOAD_IDLE_BACKOFF_INITIAL_SECONDS: Final = 1800
+ACTIVE_LOAD_IDLE_BACKOFF_MAX_SECONDS: Final = 7200
 
 SUPPORTED_ENERGY_UNITS: Final = frozenset({"Wh", "kWh"})
 

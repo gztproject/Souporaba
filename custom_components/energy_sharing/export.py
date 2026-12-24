@@ -39,6 +39,7 @@ SETTLEMENT_FIELDS = (
     "unused_shared_kwh",
     "used_shared_kwh",
     "fixed_allocation_percentage",
+    "official_shared_kwh",
 )
 ENERGY_FIELDS = (
     "date",
@@ -48,6 +49,7 @@ ENERGY_FIELDS = (
     "ytd_export_kwh",
     "ytd_shared_kwh",
     "ytd_export_after_sharing_kwh",
+    "official_shared_kwh",
 )
 ACTIVE_LOAD_FIELDS = (
     "interval_start",
@@ -74,6 +76,7 @@ NEXT_MONTH_FIELDS = (
     "optimistic_unused_kwh",
     "optimistic_coverage_pct",
     "production_curve_source",
+    "official_intervals",
 )
 
 RECORDER_SENSOR_KEYS = (
@@ -97,6 +100,7 @@ ENERGY_CSV_COMMENTS = (
     "Production and Oddajnik grid import are not available on this instance.",
     "This is not a full EZ-1 annual net-metering reserve.",
     "export_after_sharing = provider_export - shared (allocated share deducted).",
+    "official_shared_kwh = Moj Elektro's figure for the day; empty until published.",
 )
 
 NEXT_MONTH_COMMENTS = (
@@ -104,6 +108,7 @@ NEXT_MONTH_COMMENTS = (
     "Conservative: house load only, unused/expected <= 5%.",
     "Optimistic: ALC mop-up except tank-full intervals; unused/expected <= 15%.",
     "Export is seasonally scaled; receiver import is measured as-is.",
+    "Export comes from official Moj Elektro data where it has been imported.",
     "Not a registration. Copy the chosen % into Moj Elektro, then the Number.",
 )
 
@@ -202,6 +207,7 @@ def build_settlement_rows(intervals: list[ArchiveInterval]) -> list[dict[str, An
                 "fixed_allocation_percentage": _fmt_optional(
                     interval.fixed_allocation_percentage
                 ),
+                "official_shared_kwh": _fmt_optional(interval.official_shared_kwh),
             }
         )
     return rows
@@ -232,6 +238,7 @@ def build_energy_rows(
     daily: dict[str, dict[str, float]],
     period_start: datetime,
     period_end: datetime,
+    official_daily: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Build energy.csv rows for the period with YTD running totals."""
     if not daily:
@@ -268,6 +275,7 @@ def build_energy_rows(
                 "ytd_export_kwh": ytd_export,
                 "ytd_shared_kwh": ytd_shared,
                 "ytd_export_after_sharing_kwh": ytd_export - ytd_shared,
+                "official_shared_kwh": _fmt_optional((official_daily or {}).get(day)),
             }
         )
     return rows
@@ -320,6 +328,7 @@ def build_manifest_text(
     recorder_count: int,
     active_loads_included: bool,
     recommendation: ShareRecommendation | None,
+    official_count: int = 0,
 ) -> str:
     lines = [
         "Energy Sharing analysis export pack",
@@ -328,6 +337,7 @@ def build_manifest_text(
         f"end={period.end.isoformat()}",
         f"archive_intervals={archive_count}",
         f"recorder_intervals={recorder_count}",
+        f"official_intervals={official_count}",
         f"active_loads_included={active_loads_included}",
         "Donor energy.csv uses grid export and shared energy only.",
         "No Oddajnik production or import; not a full EZ-1 reserve.",

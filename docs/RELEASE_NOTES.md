@@ -1,3 +1,32 @@
+## Unreleased
+
+Active-load control rework ahead of the 2027 season. Settlement arithmetic is unchanged.
+
+### New
+
+- **Moj Elektro link** (Options, optional API token): reads the registered sharing applications and sets the allocation percentage to the share of the confirmed application in force today, 0 when none is. Adds the **Registered share (Moj Elektro)** and **Moj Elektro agreement** sensors. See README → Moj Elektro link.
+- **Official 15-minute data from Moj Elektro** (with the same token): the shared energy published per quarter hour is imported into the archive beside the measured values, late data and corrections included. The share recommendation and the analysis pack use it, and three sensors report on it: **Official data check**, **Shared energy difference from official** and **Newest official reading**. See README → Official 15-minute data.
+- **Follow the counters during the interval** (Options, on by default): the leftover shared energy is recalculated every 5 seconds from the import and shared / export counters and each load is started as late as it can still finish. Falls back to the prediction from finished intervals when the counters report too slowly or the option is off. See README → Active load behavior.
+- Long-term statistics for the active-load target, measured energy, correction, tracking error, and the mopped-up / overshoot / undershoot totals.
+- A load that takes no power when switched on is left alone for 30 minutes (doubling to 2 hours) instead of being retried every interval.
+
+### Fixes
+
+- Scheduling no longer fails at midnight with a processing delay of 60 seconds or more.
+- Intervals keep their length and order across the daylight-saving changes.
+- Adding the first active load through Options now starts control without a reload.
+- A switch left on by a restart or crash is switched off on the next start; owned loads are switched off on shutdown and when control is disabled.
+- A running load is no longer switched off and on again at every interval boundary.
+- An interval without shared energy no longer leaves the previous target in place.
+- A settlement that covers several missed intervals no longer inflates the next target.
+- A switch that reports its new state while the service call is still running is no longer mistaken for a manual override.
+
+### Notes
+
+- The official data only adds to the archive. Measured interval values, the cumulative totals and the Energy dashboard statistics stay as they were recorded.
+- The analysis pack has one more column at the end of `settlement_intervals.csv`, `energy.csv` and `next_month_share.csv`.
+- For live-tracked intervals, overshoot is the load energy that was bought from the grid and undershoot is the shared energy left unused, both measured at the exact interval boundaries. Earlier versions measured both against the predicted target, so the totals are not comparable across the upgrade.
+
 ## Energy Sharing v0.3.0
 
 Stable release after the 0.3.0 beta/RC soak. Cumulative-counter settlement, multi-load active-load control, the 15-minute analysis archive, and monthly allocation controls.

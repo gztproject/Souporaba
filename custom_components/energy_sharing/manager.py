@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import (
     CALLBACK_TYPE,
     HomeAssistant,
@@ -24,7 +25,11 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
-from .active_loads import ActiveLoadConfig, ActiveLoadController
+from .active_loads import (
+    ActiveLoadConfig,
+    ActiveLoadController,
+    LiveTrackingSources,
+)
 from .archive import IntervalArchive, archive_interval_from_result
 from .const import (
     BASELINE_INITIALIZED,
@@ -116,6 +121,7 @@ from .helpers import (
     count_missed_intervals,
     get_completed_interval,
     interval_id_from_boundaries,
+    next_interval_boundary,
     read_cumulative_source,
     source_is_fresh_enough,
 )
@@ -137,6 +143,7 @@ from .models import (
 from .models import (
     resolve_operating_mode as _resolve_operating_mode,
 )
+from .mojelektro import MojElektroLink
 from .recommend import (
     ShareRecommendation,
     observation_window,
@@ -265,6 +272,8 @@ class EnergySharingManager:
         self._entity_update_callbacks: list[CALLBACK_TYPE] = []
         self._update_listeners: list[Callable[[], None]] = []
         self._active_load_controller: ActiveLoadController | None = None
+        self.mojelektro = MojElektroLink(hass, self)
+        self.mojelektro_sensors_created = False
 
     @property
     def device_name(self) -> str:
@@ -317,6 +326,17 @@ class EnergySharingManager:
             return None
         return float(value)
 
+    @callback
+    def async_set_fixed_allocation_percentage(self, percentage: float) -> None:
+        """Store a new contractual share; the options listener applies it."""
+        self.hass.config_entries.async_update_entry(
+            self.entry,
+            options={
+                **self.entry.options,
+                CONF_FIXED_ALLOCATION_PERCENTAGE: float(percentage),
+            },
+        )
+
     @property
     def sharing_paused(self) -> bool:
         """True when the contractual share is 0% for this month."""
@@ -365,6 +385,51 @@ class EnergySharingManager:
             return
         self.data.active_load_estimated_power_w[switch_entity_id] = power_w
         await self.storage.async_save(self.data.to_dict())
+
+    def get_active_load_owned_switches(self) -> list[str]:
+        """Return switches the controller had turned on when last persisted."""
+        return list(self.data.active_load_owned_switches)
+
+    async def async_persist_active_load_owned_switches(
+        self, switch_entity_ids: list[str]
+    ) -> None:
+        """Persist which switches the controller currently owns.
+
+        Ownership must survive a crash or restart: without it a load that the
+        controller switched on would keep running with nobody to switch it off.
+        """
+        owned = sorted(set(switch_entity_ids))
+        if owned == self.data.active_load_owned_switches:
+            return
+        self.data.active_load_owned_switches = owned
+        await self.storage.async_save(self.data.to_dict())
+
+    def get_live_tracking_sources(self) -> LiveTrackingSources:
+        """Describe the counters the controller may follow inside an interval."""
+        fixed_pct = self.fixed_allocation_percentage
+        provider = self.provider_export_total_source
+        use_expected = self.operating_mode == MODE_EXPORT_AND_PERCENTAGE
+        return LiveTrackingSources(
+            receiver_import_entity_id=self.entry.data[CONF_RECEIVER_IMPORT_TOTAL_SOURCE],
+            # With a measured export and a contractual percentage, settlement
+            # predicts from export x percentage; mirror that so the live budget
+            # and the settled result are computed from the same quantity.
+            shared_entity_id=(
+                provider
+                if use_expected and provider
+                else self.entry.data[CONF_SHARED_ENERGY_TOTAL_SOURCE]
+            ),
+            shared_scale=(float(fixed_pct) / 100.0)
+            if use_expected and fixed_pct is not None
+            else 1.0,
+            receiver_timestamp_attr=self.get_option(CONF_RECEIVER_TIMESTAMP_ATTR),
+            shared_timestamp_attr=(
+                self.get_option(CONF_PROVIDER_TIMESTAMP_ATTR)
+                if use_expected and provider
+                else self.get_option(CONF_SHARED_TIMESTAMP_ATTR)
+            ),
+            sharing_paused=self.sharing_paused,
+        )
 
     def get_active_load_cumulative_stats(self) -> dict[str, float]:
         """Return persisted ACL cumulative mop-up / overshoot / undershoot totals."""
@@ -419,9 +484,23 @@ class EnergySharingManager:
         self._schedule_next_processing()
         self._refresh_status()
         self._notify_update()
+        self.mojelektro.async_start()
+
+        # Entries are not unloaded when Home Assistant stops, so release the
+        # switches the controller turned on before the process goes away.
+        self.entry.async_on_unload(
+            self.hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STOP, self._async_handle_hass_stop
+            )
+        )
+
+    async def _async_handle_hass_stop(self, _event: Any) -> None:
+        if self._active_load_controller is not None:
+            await self._active_load_controller.async_release_owned_loads("shutdown")
 
     async def async_unload(self) -> None:
         self._cancel_retry()
+        self.mojelektro.async_stop()
         if self._unsub_schedule is not None:
             self._unsub_schedule()
             self._unsub_schedule = None
@@ -441,6 +520,7 @@ class EnergySharingManager:
         self._schedule_next_processing()
         self._refresh_status()
         self._notify_update()
+        self.mojelektro.async_options_updated()
 
     def _setup_active_load_controller(self) -> None:
         loads = self._active_load_configs_from_options()
@@ -451,6 +531,8 @@ class EnergySharingManager:
             if self._active_load_controller.has_loads:
                 self.hass.async_create_task(self._active_load_controller.async_setup())
         else:
+            # update_configuration also starts the control tick when the first
+            # load is added to a controller that was created without any.
             self._active_load_controller.update_configuration(
                 loads, self.interval_minutes
             )
@@ -618,25 +700,9 @@ class EnergySharingManager:
         )
 
     def _calculate_next_run(self, now: datetime) -> datetime:
-        local_now = dt_util.as_local(now)
-        interval = self.interval_minutes
-        delay = self.processing_delay
-
-        minute = ((local_now.minute // interval) + 1) * interval
-        hour = local_now.hour
-        if minute >= 60:
-            minute = 0
-            hour += 1
-            if hour >= 24:
-                next_day = local_now + timedelta(days=1)
-                return next_day.replace(
-                    hour=0, minute=0, second=delay, microsecond=0
-                )
-
-        next_boundary = local_now.replace(
-            hour=hour, minute=minute, second=0, microsecond=0
+        return next_interval_boundary(now, self.interval_minutes) + timedelta(
+            seconds=self.processing_delay
         )
-        return dt_util.as_utc(next_boundary + timedelta(seconds=delay))
 
     @callback
     def _async_scheduled_processing(self, _now: datetime) -> None:
@@ -917,6 +983,7 @@ class EnergySharingManager:
                 receiver_import_kwh=result.receiver_import_interval_kwh,
                 active_load_kwh=active_load_owned_kwh,
                 sharing_paused=self.sharing_paused,
+                missed_intervals=missed,
             )
 
         if accumulate:
@@ -1396,7 +1463,14 @@ class EnergySharingManager:
         self._recommendation = recommendation
 
         settlement_rows = build_settlement_rows(merged)
-        energy_rows = build_energy_rows(daily, resolved.start, resolved.end)
+        energy_rows = build_energy_rows(
+            daily,
+            resolved.start,
+            resolved.end,
+            official_daily={
+                day: item.kwh for day, item in self.archive.official.days.items()
+            },
+        )
         active_rows = build_active_load_rows(merged)
         next_month_rows = build_next_month_rows(recommendation)
         files = {
@@ -1413,6 +1487,9 @@ class EnergySharingManager:
                 recorder_count=recorder_only,
                 active_loads_included=bool(active_rows),
                 recommendation=recommendation,
+                official_count=sum(
+                    1 for row in merged if row.official_shared_kwh is not None
+                ),
             ),
         }
         if active_rows:
@@ -1469,6 +1546,8 @@ class EnergySharingManager:
             "status": self.status,
             "baseline_status": self.baseline_status,
             "operating_mode": self.operating_mode,
+            "mojelektro": self.mojelektro.snapshot(),
+            "official_data": self.mojelektro.official_snapshot(),
             "retry_deadline": (
                 self._retry_deadline.isoformat() if self._retry_deadline else None
             ),

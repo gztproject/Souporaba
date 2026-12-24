@@ -10,6 +10,7 @@ from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.energy_sharing.const import (
+    CONF_ACTIVE_LOAD_LIVE_TRACKING,
     CONF_ACTIVE_LOADS,
     CONF_FIXED_ALLOCATION_PERCENTAGE,
     CONF_PROVIDER_EXPORT_TOTAL_SOURCE,
@@ -271,3 +272,41 @@ async def test_options_flow_active_load_switch_selection(
         },
     )
     assert result["type"] in (FlowResultType.FORM, FlowResultType.CREATE_ENTRY)
+
+
+async def test_options_flow_live_tracking_defaults_on_and_can_be_switched_off(
+    hass: HomeAssistant,
+    receiver_import_total_entity: str,
+    shared_energy_total_entity: str,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Energy Sharing",
+        data={
+            CONF_RECEIVER_IMPORT_TOTAL_SOURCE: receiver_import_total_entity,
+            CONF_SHARED_ENERGY_TOTAL_SOURCE: shared_energy_total_entity,
+        },
+        options={CONF_FIXED_ALLOCATION_PERCENTAGE: 7.0, CONF_ACTIVE_LOADS: []},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] == FlowResultType.FORM
+    defaults = {
+        str(marker): marker.default()
+        for marker in result["data_schema"].schema
+        if str(marker) == CONF_ACTIVE_LOAD_LIVE_TRACKING
+    }
+    # An entry created before the option existed gets it switched on.
+    assert defaults == {CONF_ACTIVE_LOAD_LIVE_TRACKING: True}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "name": "Energy Sharing",
+            CONF_FIXED_ALLOCATION_PERCENTAGE: 7.0,
+            CONF_ACTIVE_LOAD_LIVE_TRACKING: False,
+        },
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_ACTIVE_LOAD_LIVE_TRACKING] is False

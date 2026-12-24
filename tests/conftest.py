@@ -36,6 +36,24 @@ from custom_components.energy_sharing.const import (
 pytest_plugins = "pytest_homeassistant_custom_component"
 
 
+@pytest.fixture(scope="session", autouse=True)
+def start_dns_helper_thread() -> None:
+    """Start the DNS library's helper thread before any test runs.
+
+    pycares starts one background thread the first time an HTTP session is
+    closed and keeps it for the life of the process. The cleanup check of the
+    test plugin compares threads before and after each test, so it would fail
+    whichever test happens to be the first to open a session.
+    """
+    try:
+        import pycares
+    except ImportError:
+        return
+    manager = getattr(pycares, "_shutdown_manager", None)
+    if manager is not None:
+        manager.start()
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(
     enable_custom_integrations: None,
