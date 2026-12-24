@@ -15,6 +15,7 @@ from typing import Any
 
 from homeassistant.const import UnitOfPower
 from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
@@ -59,6 +60,7 @@ from .const import (
     DEFAULT_ACTIVE_LOAD_PREDICTIVE_EARLY_STOP,
     DEFAULT_ACTIVE_LOAD_PREDICTIVE_MARGIN_WH,
     DEFAULT_ACTIVE_LOAD_STARTUP_GRACE_SECONDS,
+    DEFAULT_MAX_PLAUSIBLE_INTERVAL_POWER_W,
     DEFAULT_PROCESSING_DELAY,
 )
 from .helpers import (
@@ -77,12 +79,18 @@ def parse_power_watts(raw_value: str, unit: str | None) -> float | None:
     if value is None or value < 0:
         return None
     if unit == UnitOfPower.KILO_WATT:
-        return value * 1000.0
-    if unit == UnitOfPower.WATT:
-        return value
-    if unit in ("kW", "W"):
-        return value * 1000.0 if unit == "kW" else value
-    return None
+        watts = value * 1000.0
+    elif unit == UnitOfPower.WATT:
+        watts = value
+    elif unit in ("kW", "W"):
+        watts = value * 1000.0 if unit == "kW" else value
+    else:
+        return None
+    # Power is integrated into interval energy and learned estimates; an
+    # implausible reading could overflow them to a value storage rejects.
+    if watts > DEFAULT_MAX_PLAUSIBLE_INTERVAL_POWER_W:
+        return None
+    return watts
 
 
 @dataclass(slots=True)
@@ -717,8 +725,14 @@ class ActiveLoadController:
         if callable(notify):
             notify()
 
-    async def async_calibrate_loads(self) -> dict[str, int]:
-        """Sequentially learn baseline load power from real measurements."""
+    async def async_calibrate_loads(
+        self, context: Context | None = None
+    ) -> dict[str, int]:
+        """Sequentially learn baseline load power from real measurements.
+
+        Switch calls run as the user in ``context`` so Home Assistant checks
+        that user's permission on each switch.
+        """
         async with self._calibration_lock:
             self._calibration_in_progress = True
             self._notify_entity_update()
@@ -767,7 +781,10 @@ class ActiveLoadController:
                         )
                         if not load.switch_is_on:
                             await self._async_turn_on_load(
-                                load, reason="calibration", force=True
+                                load,
+                                reason="calibration",
+                                force=True,
+                                parent_context=context,
                             )
                             started_by_calibration = True
                             waited_for_on = 0
@@ -834,6 +851,8 @@ class ActiveLoadController:
                             and previous_estimate != load.estimated_power_w
                         ):
                             self._notify_entity_update()
+                    except Unauthorized:
+                        raise
                     except Exception:  # pragma: no cover - defensive runtime guard
                         _LOGGER.warning(
                             "Active load calibration failed for %s",
@@ -842,9 +861,24 @@ class ActiveLoadController:
                         )
                     finally:
                         if started_by_calibration:
-                            await self._async_turn_off_load(
-                                load, reason="calibration_done", force=True
-                            )
+                            try:
+                                await self._async_turn_off_load(
+                                    load,
+                                    reason="calibration_done",
+                                    force=True,
+                                    parent_context=context,
+                                )
+                            except Unauthorized:
+                                # Never leave a load that calibration switched on
+                                # running because the caller lost access mid-run.
+                                _LOGGER.warning(
+                                    "Calibration caller may no longer turn off %s; "
+                                    "turning it off as the integration",
+                                    load.config.switch_entity_id,
+                                )
+                                await self._async_turn_off_load(
+                                    load, reason="calibration_done", force=True
+                                )
                             self._refresh_single_load_state(load)
 
                 result = {
@@ -1757,8 +1791,19 @@ class ActiveLoadController:
             remaining_wh -= assigned
             load.skip_reason = None
 
+    @staticmethod
+    def _switch_call_context(parent_context: Context | None) -> Context:
+        if parent_context is None:
+            return Context()
+        return Context(user_id=parent_context.user_id, parent_id=parent_context.id)
+
     async def _async_turn_on_load(
-        self, load: ActiveLoadRuntime, reason: str, *, force: bool = False
+        self,
+        load: ActiveLoadRuntime,
+        reason: str,
+        *,
+        force: bool = False,
+        parent_context: Context | None = None,
     ) -> None:
         if not self.control_enabled and not force:
             return
@@ -1766,7 +1811,7 @@ class ActiveLoadController:
         now = dt_util.now()
         if load.last_stop_ts and (now - load.last_stop_ts).total_seconds() < min_off:
             return
-        context = Context()
+        context = self._switch_call_context(parent_context)
         # Remember the context before calling: a switch that reports its new
         # state while the call is still running would otherwise look like a
         # manual override and be excluded for the rest of the interval.
@@ -1791,11 +1836,16 @@ class ActiveLoadController:
         )
 
     async def _async_turn_off_load(
-        self, load: ActiveLoadRuntime, reason: str, *, force: bool = False
+        self,
+        load: ActiveLoadRuntime,
+        reason: str,
+        *,
+        force: bool = False,
+        parent_context: Context | None = None,
     ) -> None:
         if not self.control_enabled and not force:
             return
-        context = Context()
+        context = self._switch_call_context(parent_context)
         load.last_integration_context_id = context.id
         await self.hass.services.async_call(
             "switch",

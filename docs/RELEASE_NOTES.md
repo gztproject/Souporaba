@@ -1,3 +1,21 @@
+## Energy Sharing v0.4.0-beta.2 (pre-release)
+
+Security hardening and a robustness fix on top of v0.4.0-beta.1.
+
+### Security
+
+- Energy Sharing actions (`process_now`, `reset_totals`, `reinitialize_baseline`, `calibrate_loads`, `export_analysis_pack`) are admin-only for signed-in users and require a device target; they no longer fall back to the first Energy Sharing instance. **Breaking:** add `target: device_id:` to any automation or script that calls them without one. Calls with no user, such as triggered automations, are not subject to the admin check.
+- Calibration (action and device button) switches loads as the calling user, so Home Assistant checks that user's switch permissions.
+- The **Fixed allocation percentage** number can be changed by administrators only. The Moj Elektro link still updates it.
+- The diagnostics download no longer contains the config entry's unique id, the source and load entity ids, sensor states and attributes, the agreement number, or any energy, power and percentage value. Status codes, counters and dates are kept.
+
+### Fixes
+
+- A settlement result that is not a finite number is skipped (`skipped:non_finite_settlement`) instead of blocking every later interval.
+- The allocation percentage must be 0 or from 0.01 through 100. A stored share below 0.01 is treated as 0 (paused).
+- The required share, effective allocation and allocation difference percentages are reported only when their base is at least 1 Wh.
+- Active-load power readings above 100 kW are ignored.
+
 ## Energy Sharing v0.4.0-beta.1 (pre-release)
 
 Active-load control rework, the Moj Elektro link and official 15-minute data ahead of the 2027 season. Settlement arithmetic is unchanged.
