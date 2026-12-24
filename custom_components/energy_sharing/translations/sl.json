@@ -43,6 +43,11 @@
           "fixed_allocation_percentage": "Fiksni odstotek dodelitve (neobvezno)",
           "active_load_switches": "Stikala aktivnih bremen (neobvezno)",
           "active_load_control_enabled": "Omogoči aktivno krmiljenje bremen",
+          "active_load_live_tracking": "Spremljaj števce med intervalom",
+          "mojelektro_token": "API žeton Moj Elektro (neobvezno)",
+          "mojelektro_sync_percentage": "Odstotek dodelitve prevzemi iz Moj Elektro",
+          "mojelektro_metering_point": "Merilno mesto v Moj Elektro (samo pri več dogovorih)",
+          "mojelektro_remove_token": "Odstrani shranjeni žeton Moj Elektro",
           "interval_minutes": "Dolžina intervala (minute)",
           "processing_delay": "Zakasnitev obdelave po meji intervala (sekunde)",
           "max_wait": "Najdaljše čakanje na posodobitev virov (sekunde)",
@@ -68,6 +73,11 @@
           "monthly_production_dec": "Statistična proizvodnja december (neobvezno)"
         },
         "data_description": {
+          "active_load_live_tracking": "Vsakih nekaj sekund na novo izračuna preostanek deljene energije iz števcev prevzema in deljene energije (ali oddaje oddajnika) ter vsako breme vklopi čim pozneje, da še pravočasno konča. Oba števca morata poročati vsaj na 7 minut; sicer, in ko je možnost izklopljena, se cilj napove enkrat na interval iz prejšnjih intervalov.",
+          "mojelektro_token": "Štirikrat na dan prebere vaše prijavljene vloge za souporabo in uradne 15-minutne podatke o deljeni energiji iz Moj Elektro. Polje je vedno prikazano prazno; pustite ga praznega, da ostane shranjeni žeton.",
+          "mojelektro_sync_percentage": "Fiksni odstotek dodelitve nastavi na delež potrjene vloge, ki velja danes, in na 0, če ne velja nobena. Ročne spremembe se ob naslednjem preverjanju prepišejo.",
+          "mojelektro_metering_point": "Potrebno samo, ko hkrati velja več potrjenih vlog: številka (ali njene zadnje števke) merilnega mesta oddajnika ali prejemnika, ki mu ta integracija sledi.",
+          "mojelektro_remove_token": "Pozabi žeton in odstrani senzorja Moj Elektro. Odstotek dodelitve ostane, kakršen je.",
           "fixed_allocation_percentage": "Pogodbeni odstotek dodelitve. Nastavite na 0, da souporabo za mesec začasno ustavite.",
           "monthly_production_jan": "Neobvezen mesečni kWh ali relativni donos. Zamenja vgrajeno slovensko krivuljo za ta mesec. Uporabljajo se samo razmerja med meseci.",
           "monthly_production_feb": "Neobvezen mesečni kWh ali relativni donos za februar.",
@@ -91,7 +101,9 @@
     },
     "error": {
       "percentage_invalid": "Odstotek dodelitve mora biti od 0 do 100. Vrednost 0 za mesec začasno ustavi souporabo.",
-      "percentage_or_export_required": "Nastavite fiksni odstotek dodelitve in/ali skupni izvoz oddajnika."
+      "percentage_or_export_required": "Nastavite fiksni odstotek dodelitve in/ali skupni izvoz oddajnika.",
+      "mojelektro_auth_failed": "Moj Elektro tega žetona ni sprejel.",
+      "mojelektro_unreachable": "Moj Elektro ni dosegljiv. Žeton ni bil shranjen; poskusite pozneje."
     }
   },
   "selector": {
@@ -146,6 +158,11 @@
       "total_used_shared": {"name": "Skupaj uporabljena souporaba"},
       "total_unused_shared": {"name": "Skupaj neuporabljena souporaba"},
       "total_billable_energy": {"name": "Skupaj obračunska energija"},
+      "registered_share": {"name": "Prijavljeni delež (Moj Elektro)"},
+      "mojelektro_status": {"name": "Dogovor v Moj Elektro", "state": {"not_configured": "Ni povezano", "pending": "Čaka na prvi odgovor", "confirmed": "Velja potrjena vloga", "no_agreement": "Ne velja nobena vloga", "ambiguous": "Velja več vlog", "auth_failed": "Žeton ni sprejet", "error": "Ni dosegljivo"}},
+      "official_data_check": {"name": "Primerjava z uradnimi podatki", "state": {"waiting": "Čakam na uradne podatke", "ok": "Ujema se z uradnimi podatki", "drift": "Odstopa od uradnih podatkov"}},
+      "official_shared_difference": {"name": "Odstopanje deljene energije od uradnih podatkov"},
+      "official_newest_reading": {"name": "Zadnji uradni odčitek"},
       "processing_status": {"name": "Status obdelave"},
       "baseline_status": {"name": "Status izhodišča"},
       "interval_start": {"name": "Začetek zadnjega intervala"},

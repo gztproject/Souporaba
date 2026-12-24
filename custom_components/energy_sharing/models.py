@@ -292,6 +292,8 @@ class StorageData:
     active_load_cumulative_mopped_up_wh: float = 0.0
     active_load_cumulative_overshoot_wh: float = 0.0
     active_load_cumulative_undershoot_wh: float = 0.0
+    # Switches the active-load controller turned on and has not released yet.
+    active_load_owned_switches: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-compatible dictionary."""
@@ -339,6 +341,7 @@ class StorageData:
             "active_load_cumulative_undershoot_wh": (
                 self.active_load_cumulative_undershoot_wh
             ),
+            "active_load_owned_switches": list(self.active_load_owned_switches),
         }
 
     @classmethod
@@ -426,6 +429,9 @@ class StorageData:
             active_load_cumulative_undershoot_wh=_safe_float(
                 data.get("active_load_cumulative_undershoot_wh", 0.0), 0.0
             ),
+            active_load_owned_switches=_string_list_from_dict(
+                data.get("active_load_owned_switches")
+            ),
         )
 
 
@@ -457,6 +463,12 @@ def _ideal_share_history_from_dict(value: Any) -> list[dict[str, Any]]:
             }
         )
     return history
+
+
+def _string_list_from_dict(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return sorted({item for item in value if isinstance(item, str) and item})
 
 
 def _active_load_estimated_power_from_dict(value: Any) -> dict[str, float]:

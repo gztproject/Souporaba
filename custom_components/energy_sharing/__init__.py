@@ -6,6 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_MOJELEKTRO_TOKEN
 from .const import DOMAIN as DOMAIN
 from .manager import EnergySharingManager
 from .models import EnergySharingRuntimeData
@@ -48,4 +49,9 @@ async def _async_update_listener(
     if entry.runtime_data is not None:
         manager = entry.runtime_data.manager
         manager.entry = entry
+        linked = bool(entry.options.get(CONF_MOJELEKTRO_TOKEN))
+        if linked != manager.mojelektro_sensors_created:
+            # The Moj Elektro sensors exist only for linked entries.
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+            return
         manager.async_reconfigure()

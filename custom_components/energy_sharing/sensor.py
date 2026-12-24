@@ -20,12 +20,15 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import EnergySharingConfigEntry
 from .const import (
+    CONF_MOJELEKTRO_TOKEN,
     DOMAIN,
     EXPORT_TYPE_INFERRED,
     EXPORT_TYPE_MEASURED,
     MANUFACTURER,
     MODE_EXPORT_AND_PERCENTAGE,
     MODEL,
+    MOJELEKTRO_STATES,
+    OFFICIAL_STATES,
 )
 from .manager import EnergySharingManager
 from .models import IntervalResult
@@ -51,6 +54,7 @@ class EnergySharingSensorDescription(SensorEntityDescription):
     export_and_percentage_only: bool = False
     fixed_percentage_only: bool = False
     recommendation: bool = False
+    mojelektro: bool = False
 
 
 def _interval_energy_sensors() -> tuple[EnergySharingSensorDescription, ...]:
@@ -319,6 +323,45 @@ def _cumulative_sensors() -> tuple[EnergySharingSensorDescription, ...]:
 
 STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
     EnergySharingSensorDescription(
+        key="registered_share",
+        translation_key="registered_share",
+        native_unit_of_measurement=PERCENTAGE,
+        icon="mdi:file-certificate-outline",
+        mojelektro=True,
+    ),
+    EnergySharingSensorDescription(
+        key="mojelektro_status",
+        translation_key="mojelektro_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(MOJELEKTRO_STATES),
+        icon="mdi:cloud-check-outline",
+        mojelektro=True,
+    ),
+    EnergySharingSensorDescription(
+        key="official_data_check",
+        translation_key="official_data_check",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(OFFICIAL_STATES),
+        icon="mdi:scale-balance",
+        mojelektro=True,
+    ),
+    EnergySharingSensorDescription(
+        key="official_shared_difference",
+        translation_key="official_shared_difference",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        icon="mdi:delta",
+        mojelektro=True,
+    ),
+    EnergySharingSensorDescription(
+        key="official_newest_reading",
+        translation_key="official_newest_reading",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:cloud-clock-outline",
+        mojelektro=True,
+    ),
+    EnergySharingSensorDescription(
         key="processing_status",
         translation_key="processing_status",
         icon="mdi:state-machine",
@@ -412,6 +455,7 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_target_wh",
         translation_key="active_load_target_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:target",
         status=True,
     ),
@@ -419,6 +463,7 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_measured_wh",
         translation_key="active_load_measured_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:lightning-bolt",
         status=True,
     ),
@@ -426,6 +471,7 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_remaining_wh",
         translation_key="active_load_remaining_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:chart-timeline-variant",
         status=True,
     ),
@@ -446,6 +492,10 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_cumulative_mopped_up_wh",
         translation_key="active_load_cumulative_mopped_up_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        # Without a state class Home Assistant keeps no long-term statistics,
+        # and the controller's results cannot be reviewed after the fact.
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
         icon="mdi:solar-power",
         status=True,
     ),
@@ -459,6 +509,7 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_correction_wh",
         translation_key="active_load_correction_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:delta",
         status=True,
     ),
@@ -466,6 +517,7 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_tracking_error_wh",
         translation_key="active_load_tracking_error_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:chart-bell-curve",
         status=True,
     ),
@@ -473,6 +525,10 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_cumulative_overshoot_wh",
         translation_key="active_load_cumulative_overshoot_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        # Without a state class Home Assistant keeps no long-term statistics,
+        # and the controller's results cannot be reviewed after the fact.
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
         icon="mdi:arrow-up-bold",
         status=True,
     ),
@@ -480,6 +536,10 @@ STATUS_SENSORS: tuple[EnergySharingSensorDescription, ...] = (
         key="active_load_cumulative_undershoot_wh",
         translation_key="active_load_cumulative_undershoot_wh",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        # Without a state class Home Assistant keeps no long-term statistics,
+        # and the controller's results cannot be reviewed after the fact.
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
         icon="mdi:arrow-down-bold",
         status=True,
     ),
@@ -496,6 +556,10 @@ async def async_setup_entry(
     has_measured_provider = manager.provider_export_total_source is not None
     has_export_and_pct = mode == MODE_EXPORT_AND_PERCENTAGE
     has_fixed_pct = manager.fixed_allocation_percentage is not None
+    # Created only for entries linked to Moj Elektro; adding or removing the
+    # token reloads the entry (see __init__).
+    has_mojelektro = bool(entry.options.get(CONF_MOJELEKTRO_TOKEN))
+    manager.mojelektro_sensors_created = has_mojelektro
 
     entities: list[EnergySharingSensor] = []
     for description in (
@@ -507,6 +571,8 @@ async def async_setup_entry(
         if description.export_and_percentage_only and not has_export_and_pct:
             continue
         if description.fixed_percentage_only and not has_fixed_pct:
+            continue
+        if description.mojelektro and not has_mojelektro:
             continue
         if (
             description.key == "total_provider_export"
@@ -573,6 +639,29 @@ class EnergySharingSensor(SensorEntity):
         description = self.entity_description
         data = self._manager.data
         last_interval = data.last_interval
+
+        if description.mojelektro:
+            link = self._manager.mojelektro
+            self._attr_available = True
+            if description.key == "official_data_check":
+                self._attr_native_value = link.official_comparison.state
+                self._attr_extra_state_attributes = link.official_snapshot()
+                return
+            if description.key == "official_shared_difference":
+                # Unknown until official data and settled intervals overlap.
+                self._attr_native_value = link.official_comparison.difference_pct
+                return
+            if description.key == "official_newest_reading":
+                self._attr_native_value = link.newest_official_reading
+                return
+            self._attr_extra_state_attributes = link.snapshot()
+            if description.key == "registered_share":
+                # Unknown until the first answer; 0 when no confirmed
+                # application is in force today.
+                self._attr_native_value = link.registered_share_pct
+            else:
+                self._attr_native_value = link.state
+            return
 
         if description.key == "processing_status":
             self._attr_native_value = self._manager.status
@@ -643,7 +732,12 @@ class EnergySharingSensor(SensorEntity):
                     "interval_id": active.get("interval_id"),
                     "configured_load_count": active.get("configured_load_count"),
                     "calibration_in_progress": active.get("calibration_in_progress"),
+                    "live_tracking_active": active.get("live_tracking_active"),
                 }
+                if description.key == "active_load_target_wh":
+                    self._attr_extra_state_attributes["live_budget"] = active.get(
+                        "live_budget"
+                    )
             return
 
         if description.key == "last_processed_interval_id":

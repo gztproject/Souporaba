@@ -825,3 +825,31 @@ async def test_reset_totals_service_requires_confirm(
             {},
             blocking=True,
         )
+
+
+async def test_live_tracking_follows_provider_export_times_percentage(
+    hass: HomeAssistant,
+    setup_export_and_percentage: MockConfigEntry,
+    receiver_import_total_entity: str,
+    provider_export_total_entity: str,
+) -> None:
+    manager = setup_export_and_percentage.runtime_data.manager
+    sources = manager.get_live_tracking_sources()
+    # Same quantity settlement expects: provider export x contractual share.
+    assert sources.receiver_import_entity_id == receiver_import_total_entity
+    assert sources.shared_entity_id == provider_export_total_entity
+    assert sources.shared_scale == pytest.approx(
+        manager.fixed_allocation_percentage / 100.0
+    )
+    assert sources.sharing_paused is False
+
+
+async def test_live_tracking_follows_shared_counter_without_provider_export(
+    hass: HomeAssistant,
+    setup_percentage_only: MockConfigEntry,
+    shared_energy_total_entity: str,
+) -> None:
+    manager = setup_percentage_only.runtime_data.manager
+    sources = manager.get_live_tracking_sources()
+    assert sources.shared_entity_id == shared_energy_total_entity
+    assert sources.shared_scale == pytest.approx(1.0)

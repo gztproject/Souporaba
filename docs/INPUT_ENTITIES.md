@@ -147,6 +147,20 @@ Failure modes:
 - **warn** — process using actual shared-energy delta and record a warning;
 - **skip_interval** — do not add the interval to cumulative settlement totals.
 
+## How often the counters should report
+
+Settlement needs each counter to be current a few seconds after every 15-minute boundary. A counter that reports less often than that is read with its last value, so energy from the end of one interval is attributed to the next. Totals stay correct; the split between neighbouring intervals does not.
+
+Active-load control with **Follow the counters during the interval** needs more:
+
+| Counter | Needed | Better |
+| --- | --- | --- |
+| Prejemnik import | a report at least every 7.5 minutes | every 10–60 seconds (local reading of the meter port) |
+| Shared energy or Oddajnik export | a report at least every 7.5 minutes while energy flows | every 10–60 seconds; reporting only on change is fine |
+| Load power sensors | every 10 seconds | immediately on change (for Tasmota: `PowerDelta`) |
+
+Slower feeds still work for settlement and for the fallback prediction; the controller reports `import_feed_too_slow` or `shared_feed_too_slow` in the `live_budget` attribute of the **Active load target** sensor.
+
 ## Optional timestamp attributes
 
 For advanced setups, you may configure an attribute name that contains the source measurement timestamp, for example `meter_timestamp` or `reading_time`. These are optional and not required for initial setup.

@@ -12,11 +12,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import EnergySharingConfigEntry
 from .const import (
     CONF_ACTIVE_LOAD_CONTROL_ENABLED,
     CONF_ACTIVE_LOAD_ENABLED,
+    CONF_ACTIVE_LOAD_LIVE_TRACKING,
     CONF_ACTIVE_LOAD_POWER_SENSOR_ENTITY_ID,
     CONF_ACTIVE_LOAD_PRIORITY,
     CONF_ACTIVE_LOAD_SWITCH_ENTITY_ID,
@@ -27,6 +29,9 @@ from .const import (
     CONF_FIXED_PERCENTAGE,
     CONF_INTERVAL_MINUTES,
     CONF_MAX_WAIT,
+    CONF_MOJELEKTRO_METERING_POINT,
+    CONF_MOJELEKTRO_SYNC_PERCENTAGE,
+    CONF_MOJELEKTRO_TOKEN,
     CONF_PROCESSING_DELAY,
     CONF_PROVIDER_EXPORT_SOURCE,
     CONF_PROVIDER_EXPORT_TOTAL_SOURCE,
@@ -42,9 +47,11 @@ from .const import (
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     DEFAULT_ACTIVE_LOAD_CONTROL_ENABLED,
+    DEFAULT_ACTIVE_LOAD_LIVE_TRACKING,
     DEFAULT_ACTIVE_LOADS,
     DEFAULT_INTERVAL_MINUTES,
     DEFAULT_MAX_WAIT,
+    DEFAULT_MOJELEKTRO_SYNC_PERCENTAGE,
     DEFAULT_NAME,
     DEFAULT_PROCESSING_DELAY,
     DEFAULT_RECONCILIATION_FAILURE_MODE,
@@ -68,6 +75,7 @@ from .const import (
     RECONCILIATION_MODE_WARN,
 )
 from .helpers import SourceValidationError, validate_cumulative_source
+from .mojelektro import MojElektroAuthError, MojElektroClient, MojElektroError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +96,11 @@ _PERCENTAGE_SELECTOR = selector.NumberSelector(
 )
 
 _TEXT_SELECTOR = selector.TextSelector()
+_PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+# Form-only field: asks for the saved Moj Elektro token to be forgotten.
+MOJELEKTRO_REMOVE_TOKEN = "mojelektro_remove_token"
 _SWITCH_MULTI_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain=["switch"], multiple=True)
 )
@@ -132,6 +145,7 @@ def _default_options() -> dict[str, Any]:
         CONF_RECONCILIATION_FAILURE_MODE: DEFAULT_RECONCILIATION_FAILURE_MODE,
         CONF_ACTIVE_LOADS: DEFAULT_ACTIVE_LOADS,
         CONF_ACTIVE_LOAD_CONTROL_ENABLED: DEFAULT_ACTIVE_LOAD_CONTROL_ENABLED,
+        CONF_ACTIVE_LOAD_LIVE_TRACKING: DEFAULT_ACTIVE_LOAD_LIVE_TRACKING,
     }
 
 
@@ -178,6 +192,20 @@ def _options_schema(defaults: dict[str, Any]) -> vol.Schema:
         _optional_field(CONF_FIXED_ALLOCATION_PERCENTAGE, defaults): (
             _PERCENTAGE_SELECTOR
         ),
+        # Never pre-filled: the saved token stays on the server. An empty
+        # field keeps it.
+        vol.Optional(CONF_MOJELEKTRO_TOKEN): _PASSWORD_SELECTOR,
+        vol.Required(
+            CONF_MOJELEKTRO_SYNC_PERCENTAGE,
+            default=defaults.get(
+                CONF_MOJELEKTRO_SYNC_PERCENTAGE,
+                DEFAULT_MOJELEKTRO_SYNC_PERCENTAGE,
+            ),
+        ): selector.BooleanSelector(),
+        _optional_field(CONF_MOJELEKTRO_METERING_POINT, defaults): _TEXT_SELECTOR,
+        vol.Required(MOJELEKTRO_REMOVE_TOKEN, default=False): (
+            selector.BooleanSelector()
+        ),
         vol.Required(
             CONF_INTERVAL_MINUTES,
             default=defaults.get(CONF_INTERVAL_MINUTES, DEFAULT_INTERVAL_MINUTES),
@@ -223,6 +251,13 @@ def _options_schema(defaults: dict[str, Any]) -> vol.Schema:
             default=defaults.get(
                 CONF_ACTIVE_LOAD_CONTROL_ENABLED,
                 DEFAULT_ACTIVE_LOAD_CONTROL_ENABLED,
+            ),
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_ACTIVE_LOAD_LIVE_TRACKING,
+            default=defaults.get(
+                CONF_ACTIVE_LOAD_LIVE_TRACKING,
+                DEFAULT_ACTIVE_LOAD_LIVE_TRACKING,
             ),
         ): selector.BooleanSelector(),
         vol.Required(
@@ -449,6 +484,7 @@ class EnergySharingOptionsFlowHandler(config_entries.OptionsFlow):
             user_input[CONF_FIXED_ALLOCATION_PERCENTAGE] = pct
 
             errors = _validate_percentage_or_export(user_input)
+            errors.update(await self._async_resolve_mojelektro_token(user_input))
             provider = user_input.get(CONF_PROVIDER_EXPORT_TOTAL_SOURCE)
             if provider and provider in {
                 self.config_entry.data[CONF_RECEIVER_IMPORT_TOTAL_SOURCE],
@@ -481,6 +517,32 @@ class EnergySharingOptionsFlowHandler(config_entries.OptionsFlow):
                 ],
             },
         )
+
+    async def _async_resolve_mojelektro_token(
+        self, user_input: dict[str, Any]
+    ) -> dict[str, str]:
+        """Decide which token the options keep; check a newly typed one."""
+        saved = self.config_entry.options.get(CONF_MOJELEKTRO_TOKEN)
+        typed = str(user_input.pop(CONF_MOJELEKTRO_TOKEN, None) or "").strip()
+        remove = bool(user_input.pop(MOJELEKTRO_REMOVE_TOKEN, False))
+        user_input[CONF_MOJELEKTRO_METERING_POINT] = _clean_optional(
+            str(user_input.get(CONF_MOJELEKTRO_METERING_POINT) or "").strip()
+        )
+        if remove:
+            user_input[CONF_MOJELEKTRO_TOKEN] = None
+            return {}
+        user_input[CONF_MOJELEKTRO_TOKEN] = saved
+        if not typed or typed == saved:
+            return {}
+        client = MojElektroClient(async_get_clientsession(self.hass), typed)
+        try:
+            await client.async_get_agreements()
+        except MojElektroAuthError:
+            return {CONF_MOJELEKTRO_TOKEN: "mojelektro_auth_failed"}
+        except MojElektroError:
+            return {CONF_MOJELEKTRO_TOKEN: "mojelektro_unreachable"}
+        user_input[CONF_MOJELEKTRO_TOKEN] = typed
+        return {}
 
     async def async_step_active_load_sensors(
         self, user_input: dict[str, Any] | None = None

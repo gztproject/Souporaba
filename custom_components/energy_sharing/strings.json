@@ -43,6 +43,11 @@
           "fixed_allocation_percentage": "Fixed allocation percentage (optional)",
           "active_load_switches": "Active load switches (optional)",
           "active_load_control_enabled": "Enable active load control",
+          "active_load_live_tracking": "Follow the counters during the interval",
+          "mojelektro_token": "Moj Elektro API token (optional)",
+          "mojelektro_sync_percentage": "Take the allocation percentage from Moj Elektro",
+          "mojelektro_metering_point": "Moj Elektro metering point (only with several agreements)",
+          "mojelektro_remove_token": "Remove the saved Moj Elektro token",
           "interval_minutes": "Interval length (minutes)",
           "processing_delay": "Processing delay after interval boundary (seconds)",
           "max_wait": "Maximum wait for source updates (seconds)",
@@ -68,6 +73,11 @@
           "monthly_production_dec": "Statistical production December (optional)"
         },
         "data_description": {
+          "active_load_live_tracking": "Recalculates the leftover shared energy every few seconds from the import and shared (or provider export) counters and starts each load as late as it can still finish. Needs both counters to report at least every 7 minutes; otherwise, and when switched off, the target is predicted once per interval from the previous intervals.",
+          "mojelektro_token": "Reads your registered sharing agreements and the official 15-minute shared energy from Moj Elektro four times a day. The field is always shown empty; leave it empty to keep the token already saved.",
+          "mojelektro_sync_percentage": "Sets the fixed allocation percentage to the share of the confirmed agreement in force today, and to 0 when none is. Manual changes are overwritten at the next check.",
+          "mojelektro_metering_point": "Needed only when several confirmed agreements are in force at once: the number (or its last digits) of the Oddajnik or Prejemnik metering point this integration follows.",
+          "mojelektro_remove_token": "Forgets the token and removes the Moj Elektro sensors. The allocation percentage stays as it is.",
           "fixed_allocation_percentage": "Contractual allocation percentage. Set to 0 to pause sharing for a month.",
           "monthly_production_jan": "Optional monthly kWh or relative yield. Replaces the built-in Slovenia curve for that month. Only month-to-month ratios are used.",
           "monthly_production_feb": "Optional monthly kWh or relative yield for February.",
@@ -91,7 +101,9 @@
     },
     "error": {
       "percentage_invalid": "The allocation percentage must be from 0 through 100. Use 0 to pause sharing for a month.",
-      "percentage_or_export_required": "Configure a fixed allocation percentage and/or a provider total grid export source."
+      "percentage_or_export_required": "Configure a fixed allocation percentage and/or a provider total grid export source.",
+      "mojelektro_auth_failed": "Moj Elektro did not accept this token.",
+      "mojelektro_unreachable": "Moj Elektro could not be reached. The token was not saved; try again later."
     }
   },
   "selector": {
@@ -146,6 +158,11 @@
       "total_used_shared": {"name": "Total used shared energy"},
       "total_unused_shared": {"name": "Total unused shared energy"},
       "total_billable_energy": {"name": "Total billable energy"},
+      "registered_share": {"name": "Registered share (Moj Elektro)"},
+      "mojelektro_status": {"name": "Moj Elektro agreement", "state": {"not_configured": "Not linked", "pending": "Waiting for first answer", "confirmed": "Confirmed agreement in force", "no_agreement": "No agreement in force", "ambiguous": "Several agreements in force", "auth_failed": "Token not accepted", "error": "Not reachable"}},
+      "official_data_check": {"name": "Official data check", "state": {"waiting": "Waiting for official data", "ok": "Matches official data", "drift": "Differs from official data"}},
+      "official_shared_difference": {"name": "Shared energy difference from official"},
+      "official_newest_reading": {"name": "Newest official reading"},
       "processing_status": {"name": "Processing status"},
       "baseline_status": {"name": "Baseline status"},
       "interval_start": {"name": "Last completed interval start"},

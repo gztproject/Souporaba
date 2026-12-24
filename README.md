@@ -102,7 +102,57 @@ Brand images live in `custom_components/energy_sharing/brand/` (`icon.png`, `log
    - Ordering defines priority
    - Each load can be enabled/disabled for manual override
 
+## Moj Elektro link (optional)
+
+The contractual share is registered in the Moj Elektro portal. With an API token in **Options → Moj Elektro API token**, the integration reads your registered sharing applications from the Moj Elektro API (`GET /souporaba`) and keeps the share in step by itself.
+
+- The share in force is the one of the **confirmed** application (`POTRJENA`) whose dates include today. A change of share is a new application with its own dates, so it takes effect on its start date without anything to do here.
+- When no confirmed application is in force, the share is **0**, which pauses sharing and active-load control.
+- With **Take the allocation percentage from Moj Elektro** on (default), that share is written to the fixed allocation percentage. Switch it off to only show it.
+- Read at start-up, when the token changes, and at 00:00, 06:00, 12:00 and 18:00. After a failed read it tries again every 10 minutes. Applications already known still end on their dates while the API cannot be reached.
+- Two sensors appear once a token is saved: **Registered share (Moj Elektro)** and **Moj Elektro agreement** (confirmed / no agreement / several agreements / token not accepted / not reachable). Their attributes carry the application number, its dates, the days left, and the next application if one is confirmed or being processed.
+- If several confirmed applications are in force at once (several Oddajnik, or several receiving metering points on one account), enter the metering point this integration follows in **Moj Elektro metering point**; its last digits are enough.
+- The token is stored in the config entry like other Home Assistant credentials, is never shown in the form again, and is left out of diagnostics. **Remove the saved Moj Elektro token** forgets it.
+
+The integration only reads. Applying for a share, changing it, and ending it still happen in Moj Elektro.
+
+`scripts/moj_elektro_probe.py` prints what the API returns for your account without Home Assistant (see its header).
+
+### Official 15-minute data
+
+With a token saved, the integration also imports the shared energy Moj Elektro publishes per quarter hour for the sharing metering point (`GET /meter-readings`, register A−). This is the allocation the bill is based on. It arrives late, hours to days after the fact, so it is used for the record and never for switching loads.
+
+- Each check (start-up, 00:00, 06:00, 12:00, 18:00) asks for every day that is not yet complete. A day counts as finished once all its quarter hours are there and it is three days old, so late data and later corrections are picked up. A day still incomplete after 45 days is no longer asked for.
+- The first run brings in the whole history of every confirmed application inside the 14-month archive, at most 16 weekly requests per check; a longer history continues 10 minutes later.
+- Each archived interval keeps its measured shared energy and gets the official value beside it. Nothing already recorded is overwritten, and the cumulative totals are not rewritten.
+- The **share recommendation** uses the official figures where they exist: the Oddajnik export is worked back from the official allocation and the share registered for that day. Intervals in which the live feed was missing therefore still count.
+- The **analysis pack** gains an `official_shared_kwh` column in `settlement_intervals.csv` and `energy.csv`.
+- **Official data check** compares the two over the last seven days that have both: *matches*, *differs*, or *waiting* when there is nothing recent to compare. A day is out of line when it is off by more than 10 % and 0.1 kWh, the week when it is off by more than 5 %. Its attributes list the days, the totals, the official energy in intervals Home Assistant never settled, how far behind the data was when it arrived (`data_delay_hours`), and the comparison over the whole archive.
+- **Shared energy difference from official** is that week's difference in percent, and **Newest official reading** is the time of the latest quarter hour published.
+- When two confirmed applications overlap (two Oddajnik at once) nothing is imported until **Moj Elektro metering point** says which one this integration follows. An application that was ended early and replaced is recognised from its details.
+
+What this does not replace: the live counters. Active-load control still needs the Oddajnik export (or the shared counter) and the Prejemnik import during the interval.
+
 ## Active load behavior
+
+### Following the counters during the interval (default)
+
+With **Follow the counters during the interval** switched on in Options, the controller does not wait for a finished interval to decide. Every 5 seconds it reads the Prejemnik import counter and the shared counter (or the Oddajnik export counter times the fixed percentage) and projects both to the end of the running interval:
+
+```
+leftover = shared at interval end − house import at interval end − energy the loads already took
+```
+
+- "House import" is the import with the controlled loads taken out, so a running boiler is not mistaken for a busier house.
+- Each side is projected from its own last report, using its rate over the last few minutes. The two counters do not have to report at the same time.
+- Each load is started **as late as it can still finish**. The leftover is nearly certain by then, so a kettle switched on mid-interval or a cloud over the Oddajnik cancels the run instead of turning it into grid consumption. When the leftover is more than a load can take in the time left, it starts at once and runs through.
+- A load that is already running is switched off as soon as the leftover no longer covers it, and may pause and resume when there is time to spare.
+- Both counters must report at least every 7.5 minutes (half an interval). A meter read every 6 minutes is enough; a faster one tightens the result. A feed that only reports changes is fine.
+- If the import counter goes quiet, live tracking steps aside until it reports again. If the shared or export counter goes quiet, no further shared energy is counted, so a lost link cannot start loads.
+- Whenever live tracking is not possible (feeds too slow, readings missing, option off), the controller falls back to the prediction below. The `Active load target` sensor shows which is in use in its `live_tracking_active` and `live_budget` attributes.
+- Overshoot and undershoot of live-tracked intervals are booked from the controller's own counter readings at the exact boundaries, one interval later, so a slow meter does not distort them.
+
+### Prediction from finished intervals (fallback)
 
 - Each finished 15-minute settlement sets the **next** slot's ALC target.
 - The target is **predicted leftover**, not only measured `unused_shared`:
@@ -126,6 +176,15 @@ Brand images live in `custom_components/energy_sharing/brand/` (`icon.png`, `log
 - Leftover prediction uses **ALC-owned** interval energy, not all-load measured energy.
 - ALC will not start a load when the leftover budget is below that load’s min-on energy (avoids guaranteed overshoot on tiny leftovers).
 - **Active load total mopped-up energy** is a permanent sensor in **kWh** and is persisted across restarts/updates.
+- An interval without shared energy, or a settlement that covers several missed intervals, clears the prediction history and sets the target to zero.
+- A load that is running when the interval ends is left on for a few seconds until the next target arrives, so a long run is not cycled off and on at every boundary. If no target arrives it is switched off.
+
+### Safety
+
+- Switches the controller turned on are remembered across restarts. After a restart, a crash, or a reload, a load that is still on from the previous run is switched off.
+- On Home Assistant shutdown, on unload, and when global active-load control is disabled, loads the controller turned on are switched off.
+- A load that takes no power when switched on (thermostat satisfied) is left alone for 30 minutes, doubling up to 2 hours while it stays idle, instead of being clicked on every interval.
+- The target, measured energy, correction, and the mopped-up / overshoot / undershoot totals record long-term statistics.
 
 Example with two boilers:
 
