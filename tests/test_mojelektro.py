@@ -37,8 +37,10 @@ from custom_components.energy_sharing.const import (
     MOJELEKTRO_STATE_CONFIRMED,
     MOJELEKTRO_STATE_ERROR,
     MOJELEKTRO_STATE_NO_AGREEMENT,
+    OFFICIAL_STATES,
 )
 from custom_components.energy_sharing.diagnostics import (
+    REDACTED,
     async_get_config_entry_diagnostics,
 )
 from custom_components.energy_sharing.mojelektro import (
@@ -458,7 +460,24 @@ async def test_diagnostics_never_contain_the_token(
     text = str(diagnostics)
     assert TOKEN not in text
     assert "000111" not in text
-    assert diagnostics["runtime"]["mojelektro"]["state"] == MOJELEKTRO_STATE_CONFIRMED
+
+    # Status, dates and counts are exported; the agreement number, the share
+    # and every energy figure are not.
+    link = diagnostics["runtime"]["mojelektro"]
+    assert link["state"] == MOJELEKTRO_STATE_CONFIRMED
+    assert link["valid_from"] == "2026-08-01"
+    assert link["valid_to"] == "2026-10-31"
+    assert link["agreement"] == REDACTED
+    assert link["share"] == REDACTED
+    assert "4045" not in text
+
+    official = diagnostics["runtime"]["official_data"]
+    assert official["state"] in OFFICIAL_STATES
+    assert isinstance(official["days_published"], int)
+    energy = {key: value for key, value in official.items() if key.endswith("_kwh")}
+    assert energy
+    assert all(value in (None, REDACTED) for value in energy.values())
+    assert official["difference_pct"] in (None, REDACTED)
 
 
 async def test_entry_without_a_token_makes_no_calls_and_has_no_sensors(

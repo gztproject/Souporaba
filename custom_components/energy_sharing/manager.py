@@ -365,7 +365,10 @@ class EnergySharingManager:
             self.entry,
             options={
                 **self.entry.options,
-                CONF_FIXED_ALLOCATION_PERCENTAGE: float(percentage),
+                # Same bounds as the number entity and the options flow.
+                CONF_FIXED_ALLOCATION_PERCENTAGE: normalize_allocation_percentage(
+                    float(percentage)
+                ),
             },
         )
 
