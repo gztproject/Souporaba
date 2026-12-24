@@ -1,4 +1,4 @@
-## Unreleased
+## Energy Sharing v0.4.0-beta.2 (pre-release)
 
 Security hardening and a robustness fix on top of v0.4.0-beta.1.
 
