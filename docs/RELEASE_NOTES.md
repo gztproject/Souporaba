@@ -1,6 +1,8 @@
-## Unreleased
+## Energy Sharing v0.4.0-beta.1 (pre-release)
 
-Active-load control rework ahead of the 2027 season. Settlement arithmetic is unchanged.
+Active-load control rework, the Moj Elektro link and official 15-minute data ahead of the 2027 season. Settlement arithmetic is unchanged.
+
+This is a first beta: the reworked controller has run in tests and simulation only, and the official-data import has not yet run against the live Moj Elektro service from inside Home Assistant.
 
 ### New
 
